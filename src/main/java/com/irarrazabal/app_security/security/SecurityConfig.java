@@ -1,9 +1,15 @@
 package com.irarrazabal.app_security.security;
 
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.Customizer;
+import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.password.NoOpPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
@@ -20,77 +26,40 @@ import java.util.List;
 public class SecurityConfig {
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-        http.addFilterBefore( new ApiKeyFilter(), BasicAuthenticationFilter.class );
+    SecurityFilterChain securityFilterChain(HttpSecurity http,
+                                            JWTvalidationFilter jwtValidationFilter) throws Exception {
 
-        /**
-         * Handler que define cómo se almacenará el CSRF token
-         * dentro del request.
-         */
-        var requestHandler = new CsrfTokenRequestAttributeHandler();
-        requestHandler.setCsrfRequestAttributeName("_csrf");
+        return http
+                .sessionManagement(sess -> sess.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 
-        /**
-         * Configuración de autorización.
-         * Estas rutas requieren autenticación.
-         */
-        http.authorizeHttpRequests(auth ->
-                      //  auth.requestMatchers("/loans", "/balances", "/cards", "/accounts")
-                auth
-                        .requestMatchers("/loans","/balances").hasRole("USER")
-                        .requestMatchers("/cards","/accounts").hasRole("ADMIN")
-                        .anyRequest().permitAll()
-                )
+                .csrf(csrf -> csrf.disable())
 
-                /**
-                 * Habilita login por formulario.
-                 */
-                .formLogin(Customizer.withDefaults())
-
-                /**
-                 * Habilita autenticación HTTP Basic.
-                 */
-                .httpBasic(Customizer.withDefaults())
-
-                /**
-                 * Habilita configuración CORS.
-                 */
                 .cors(Customizer.withDefaults())
 
-                /**
-                 * Configuración de CSRF.
-                 */
-                .csrf(csrf -> csrf
-
-                        /**
-                         * Define cómo se obtiene el token CSRF
-                         * desde el request.
-                         */
-                        .csrfTokenRequestHandler(requestHandler)
-
-                        /**
-                         * Endpoints que NO requieren CSRF.
-                         */
-                        .ignoringRequestMatchers("/welcome", "/about_us")
-
-                        /**
-                         * Repositorio que guarda el token CSRF en una cookie.
-                         * HttpOnly false permite que JavaScript lo lea.
-                         */
-                        .csrfTokenRepository(
-                                CookieCsrfTokenRepository.withHttpOnlyFalse()
-                        )
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers("/authenticate").permitAll()
+                        .requestMatchers("/loans","/balances").hasAnyRole("USER","ADMIN")
+                        .requestMatchers("/cards","/accounts").hasRole("ADMIN")
+                        .anyRequest().authenticated()
+                )
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint((request, response, authException) -> {
+                            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                            response.setContentType("application/json");
+                            response.getWriter().write("{\"error\": \"No autenticado\"}");
+                        })
+                        .accessDeniedHandler((request, response, accessDeniedException) -> {
+                            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                            response.setContentType("application/json");
+                            response.getWriter().write("{\"error\": \"Acceso denegado\"}");
+                        })
                 )
 
-                /**
-                 * Agregamos nuestro filtro personalizado
-                 * después de BasicAuthenticationFilter.
-                 */
-                .addFilterAfter(new CsrfCookieFilter(), BasicAuthenticationFilter.class);
 
-        return http.build();
+                .addFilterBefore(jwtValidationFilter, BasicAuthenticationFilter.class)
+
+                .build();
     }
-
     /**
      * Encoder de contraseñas.
      * (Solo para pruebas, no usar en producción).
@@ -132,5 +101,14 @@ public class SecurityConfig {
         source.registerCorsConfiguration("/**", config);
 
         return source;
+    }
+
+
+
+
+    @Bean
+    AuthenticationManager authenticationManagerBean(AuthenticationConfiguration configuration) throws Exception {
+
+        return configuration.getAuthenticationManager();
     }
 }

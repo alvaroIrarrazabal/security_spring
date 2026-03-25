@@ -9,7 +9,7 @@ import java.util.Collections;
 import java.util.Map;
 
 @RestController
-@RequestMapping(path ="/balances" )
+@RequestMapping(path ="/balance" )
 public class BalanceController {
 
     @GetMapping
